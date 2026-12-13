@@ -1,17 +1,27 @@
 name: Update Formula
 
-# Keeps Formula/shelve.rb pointed at the newest shelve release.
+# Keeps each source formula pointed at its newest upstream release.
 #
-# Triggered by repository_dispatch (event_type: "release") from matagus/shelve's
-# release workflow. `workflow_dispatch` allows a manual bump. Note that this tap
-# intentionally carries NO version tags: a tag pushed here would re-trigger the
-# `push: tags` event below and double-fire the bump.
+# Triggered by repository_dispatch (event_type: "release") from an upstream
+# release workflow (matagus/shelve, matagus/rappel). The payload carries
+# `version` and optionally `repo` (defaults to matagus/shelve for backwards
+# compatibility with shelve's existing dispatch). `workflow_dispatch` allows a
+# manual bump. Note that this tap intentionally carries NO version tags: a tag
+# pushed here would re-trigger the `push: tags` event below and double-fire
+# the bump.
 
 on:
   repository_dispatch:
     types: [release]
   workflow_dispatch:
     inputs:
+      repo:
+        description: "Upstream repository"
+        required: true
+        type: choice
+        options:
+          - matagus/shelve
+          - matagus/rappel
       version:
         description: "Version to bump to, without the leading v (e.g. 0.4.2)"
         required: true
@@ -20,10 +30,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-
-env:
-  UPSTREAM_REPO: matagus/shelve
-  FORMULA: shelve
 
 jobs:
   bump:
@@ -35,11 +41,32 @@ jobs:
       - name: Install Homebrew
         uses: Homebrew/actions/setup-homebrew@2026.09.21.1
 
-      - name: Resolve version
-        id: ver
+      - name: Resolve upstream repo and formula
+        id: which
+        env:
+          RAW_REPO: ${{ github.event.client_payload.repo || inputs.repo || 'matagus/shelve' }}
         run: |
           set -euo pipefail
-          raw="${{ github.event.client_payload.version || inputs.version }}"
+          # Allowlist: the payload must not steer the workflow at arbitrary
+          # repositories or formula paths.
+          case "$RAW_REPO" in
+            matagus/shelve) formula=shelve ;;
+            matagus/rappel) formula=rappel ;;
+            *)
+              echo "::error::unsupported upstream repo '$RAW_REPO'"
+              exit 1
+              ;;
+          esac
+          echo "repo=$RAW_REPO" >> "$GITHUB_OUTPUT"
+          echo "formula=$formula" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve version
+        id: ver
+        env:
+          RAW_VERSION: ${{ github.event.client_payload.version || inputs.version }}
+        run: |
+          set -euo pipefail
+          raw="$RAW_VERSION"
           raw="${raw#v}"
           if [[ ! "$raw" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::could not resolve a semver version from '$raw'"
@@ -50,9 +77,12 @@ jobs:
 
       - name: Compute archive checksum
         id: sum
+        env:
+          UPSTREAM_REPO: ${{ steps.which.outputs.repo }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
-          url="https://github.com/${UPSTREAM_REPO}/archive/refs/tags/${{ steps.ver.outputs.tag }}.tar.gz"
+          url="https://github.com/${UPSTREAM_REPO}/archive/refs/tags/${TAG}.tar.gz"
           curl -fsSL "$url" -o /tmp/upstream.tar.gz
           sha="$(shasum -a 256 /tmp/upstream.tar.gz | awk '{print $1}')"
           echo "url=$url" >> "$GITHUB_OUTPUT"
@@ -62,6 +92,7 @@ jobs:
         env:
           URL: ${{ steps.sum.outputs.url }}
           SHA256: ${{ steps.sum.outputs.sha256 }}
+          FORMULA: ${{ steps.which.outputs.formula }}
         run: |
           set -euo pipefail
           # Do NOT add /m to these patterns: under /m, `$` also matches before a
@@ -73,6 +104,8 @@ jobs:
           git --no-pager diff
 
       - name: Validate
+        env:
+          FORMULA: ${{ steps.which.outputs.formula }}
         run: |
           set -euo pipefail
           # The tap is owner/repo => matagus/tap. `brew tap <repo>` would
@@ -87,11 +120,11 @@ jobs:
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          branch: bot/bump-shelve-${{ steps.ver.outputs.tag }}
-          title: "shelve ${{ steps.ver.outputs.tag }}"
-          commit-message: "shelve ${{ steps.ver.outputs.tag }}"
+          branch: bot/bump-${{ steps.which.outputs.formula }}-${{ steps.ver.outputs.tag }}
+          title: "${{ steps.which.outputs.formula }} ${{ steps.ver.outputs.tag }}"
+          commit-message: "${{ steps.which.outputs.formula }} ${{ steps.ver.outputs.tag }}"
           body: |
-            Automated bump of the `shelve` formula to ${{ steps.ver.outputs.tag }}.
+            Automated bump of the `${{ steps.which.outputs.formula }}` formula to ${{ steps.ver.outputs.tag }}.
 
             - url: `${{ steps.sum.outputs.url }}`
             - sha256: `${{ steps.sum.outputs.sha256 }}`
@@ -101,10 +134,12 @@ jobs:
       - name: Auto-merge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORMULA: ${{ steps.which.outputs.formula }}
+          TAG: ${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
           number="$(gh pr list --repo "${{ github.repository }}" \
-            --head "bot/bump-shelve-${{ steps.ver.outputs.tag }}" \
+            --head "bot/bump-${FORMULA}-${TAG}" \
             --json number --jq '.[0].number // empty')"
           if [ -z "$number" ]; then
             echo "No pull request opened (formula already up to date)."
