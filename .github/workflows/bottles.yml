@@ -1,14 +1,22 @@
 name: Bottles
 
-# Builds relocatable Homebrew bottles for shelve so `brew install shelve` pours
-# a ~1MB binary instead of compiling and dragging in the Rust toolchain (~2GB of
-# llvm@22 + rust; both paths were verified locally before this file was written).
+# Builds relocatable Homebrew bottles for the tap's formulas so `brew install`
+# pours a binary instead of compiling and dragging in the Rust toolchain (~2GB
+# of llvm@22 + rust). shelve is a small CLI; rappel additionally links GTK4 and
+# libadwaita, which brew installs as runtime dependencies of its formula.
 #
-# AUTH REQUIRED: needs a `HOMEBREW_TAP_TOKEN` secret on matagus/shelve -- a
-# fine-grained PAT scoped to matagus/homebrew-tap with "Contents: Read and
-# write". The default GITHUB_TOKEN cannot write into another repository, which is
-# why a PAT is unavoidable here. Until that secret exists this workflow skips and
-# the tap keeps working through source builds -- slower, but correct.
+# AUTH REQUIRED: needs a `HOMEBREW_TAP_TOKEN` secret on this repo -- a
+# fine-grained PAT with "Contents: Read and write" on matagus/homebrew-tap AND
+# on the upstream repos (matagus/shelve, matagus/rappel), so bottles can be
+# uploaded to their releases and the bottle block pushed back here. The default
+# GITHUB_TOKEN cannot write into another repository, which is why a PAT is
+# unavoidable here. Until that secret exists this workflow skips and the tap
+# keeps working through source builds -- slower, but correct.
+#
+# Triggered by repository_dispatch (event_type: "release") from an upstream
+# release workflow, or manually via workflow_dispatch. The payload carries
+# `version` and optionally `repo` (defaults to matagus/shelve for backwards
+# compatibility with shelve's existing dispatch).
 #
 # macOS only: Homebrew on Linux is unsupported (Tier 3), nothing to bottle there.
 #
@@ -21,6 +29,13 @@ on:
     types: [release]
   workflow_dispatch:
     inputs:
+      repo:
+        description: "Upstream repository"
+        required: true
+        type: choice
+        options:
+          - matagus/shelve
+          - matagus/rappel
       version:
         description: "Version to bottle, without the leading v (e.g. 0.4.2)"
         required: true
@@ -30,14 +45,39 @@ permissions:
   contents: read
 
 env:
-  UPSTREAM_REPO: matagus/shelve
   TAP_FULL: matagus/homebrew-tap
   TAP_NAME: matagus/tap
-  FORMULA: shelve
 
 jobs:
+  resolve:
+    name: Resolve formula
+    runs-on: ubuntu-latest
+    outputs:
+      formula: ${{ steps.pick.outputs.formula }}
+      upstream: ${{ steps.pick.outputs.upstream }}
+    steps:
+      - name: Pick formula from payload
+        id: pick
+        env:
+          RAW_REPO: ${{ github.event.client_payload.repo || inputs.repo || 'matagus/shelve' }}
+        run: |
+          set -euo pipefail
+          # Allowlist: the payload must not steer the workflow at arbitrary
+          # repositories or formula paths.
+          case "$RAW_REPO" in
+            matagus/shelve) formula=shelve ;;
+            matagus/rappel) formula=rappel ;;
+            *)
+              echo "::error::unsupported upstream repo '$RAW_REPO'"
+              exit 1
+              ;;
+          esac
+          echo "formula=$formula" >> "$GITHUB_OUTPUT"
+          echo "upstream=$RAW_REPO" >> "$GITHUB_OUTPUT"
+
   bottle:
     name: Bottle (${{ matrix.label }})
+    needs: resolve
     if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
     strategy:
       fail-fast: false
@@ -52,6 +92,9 @@ jobs:
           - label: intel
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
+    env:
+      FORMULA: ${{ needs.resolve.outputs.formula }}
+      UPSTREAM_REPO: ${{ needs.resolve.outputs.upstream }}
     steps:
       - uses: actions/checkout@v7
 
@@ -114,9 +157,12 @@ jobs:
 
   publish:
     name: Publish bottles
-    needs: [bottle]
+    needs: [resolve, bottle]
     if: ${{ always() && needs.bottle.result == 'success' && secrets.HOMEBREW_TAP_TOKEN != '' }}
     runs-on: ubuntu-latest
+    env:
+      FORMULA: ${{ needs.resolve.outputs.formula }}
+      UPSTREAM_REPO: ${{ needs.resolve.outputs.upstream }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -142,13 +188,20 @@ jobs:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          gh release upload "${{ steps.ver.outputs.tag }}" dist/*.tar.gz \
+          # brew writes <formula>--<version>.<tag>.bottle.tar.gz but the asset
+          # URL Homebrew computes on install uses a single dash.
+          mkdir -p upload
+          for f in dist/*.bottle.tar.gz; do
+            base="$(basename "$f")"
+            cp "$f" "upload/${base/--/-}"
+          done
+          gh release upload "${{ steps.ver.outputs.tag }}" upload/*.tar.gz \
             --repo "${UPSTREAM_REPO}" --clobber
-          ls -l dist
+          ls -l upload
 
       - name: Patch formula bottle block
         env:
-          ROOT_URL: https://github.com/matagus/shelve/releases/download/${{ steps.ver.outputs.tag }}
+          ROOT_URL: https://github.com/${{ needs.resolve.outputs.upstream }}/releases/download/${{ steps.ver.outputs.tag }}
         run: |
           set -euo pipefail
           python3 - "Formula/${FORMULA}.rb" <<'PY'
@@ -170,10 +223,11 @@ jobs:
           stanza = f"  bottle do\n    root_url \"{root}\"\n{lines}  end\n\n"
           src = open(path).read()
           src = re.sub(r"^  bottle do\n(?:.*?\n)*?^  end\n\n", "", src, flags=re.M)
-          anchor = '  depends_on "rust" => :build\n'
-          if anchor not in src:
-              sys.exit("anchor line not found; refusing to write a broken formula")
-          open(path, "w").write(src.replace(anchor, stanza + anchor, 1))
+          # Insert before the first depends_on line (both formulas have one).
+          m = re.search(r"^  depends_on ", src, flags=re.M)
+          if not m:
+              sys.exit("no depends_on line found; refusing to write a broken formula")
+          open(path, "w").write(src[:m.start()] + stanza + src[m.start():])
           PY
           git --no-pager diff
 
@@ -184,11 +238,11 @@ jobs:
         uses: peter-evans/create-pull-request@v7
         with:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          branch: bot/bottles-${{ steps.ver.outputs.tag }}
-          title: "shelve bottles ${{ steps.ver.outputs.tag }}"
-          commit-message: "shelve bottles ${{ steps.ver.outputs.tag }}"
+          branch: bot/bottles-${{ env.FORMULA }}-${{ steps.ver.outputs.tag }}
+          title: "${{ env.FORMULA }} bottles ${{ steps.ver.outputs.tag }}"
+          commit-message: "${{ env.FORMULA }} bottles ${{ steps.ver.outputs.tag }}"
           body: |
-            Automated bottle publication for ${{ steps.ver.outputs.tag }}.
+            Automated bottle publication of `${{ env.FORMULA }}` for ${{ steps.ver.outputs.tag }}.
 
             Assets are hosted on the
-            [upstream release](https://github.com/matagus/shelve/releases/tag/${{ steps.ver.outputs.tag }}).
+            [upstream release](https://github.com/${{ env.UPSTREAM_REPO }}/releases/tag/${{ steps.ver.outputs.tag }}).
