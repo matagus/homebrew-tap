@@ -6,6 +6,11 @@ class Rappel < Formula
   license "MIT"
   head "https://github.com/matagus/rappel.git", branch: "main"
 
+  bottle do
+    root_url "https://github.com/matagus/rappel/releases/download/v0.3.0"
+    sha256 cellar: :any, arm64_sequoia: "9c4c977f0f64ab360ab6bfcff5c57ac8ba04c4442191867e3f9118ffd346ff70"
+  end
+
   depends_on "pkgconf" => :build
   depends_on "rust" => :build
   depends_on "gtk4"
