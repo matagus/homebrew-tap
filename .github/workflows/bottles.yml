@@ -95,14 +95,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Apple Silicon + Intel. The bottle tag (`arm64_<codename>` /
-          # `<codename>`) comes from `brew bottle`'s own output instead of being
-          # hardcoded, so a runner image change cannot produce a bottle tagged
-          # for a platform no client will ever select.
+          # Apple Silicon only. Homebrew dropped Intel x86_64 support in
+          # macOS 27 (Golden Gate); core formulae have no Intel bottles and
+          # building all deps from source on CI is impractical.
           - label: apple-silicon
             os: macos-15
-          - label: intel
-            os: macos-15-intel
     runs-on: ${{ matrix.os }}
     env:
       FORMULA: ${{ needs.resolve.outputs.formula }}
