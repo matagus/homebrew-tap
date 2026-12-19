@@ -133,6 +133,9 @@ jobs:
           set -euo pipefail
           # Read our formula file, not the generated API copy, which knows
           # nothing about the bottle being built here.
+          # setup-homebrew may have already tapped without .git suffix;
+          # untap first to avoid remote mismatch, then re-tap explicitly.
+          brew untap "${TAP_NAME}" 2>/dev/null || true
           brew tap "${TAP_NAME}" "https://github.com/${TAP_FULL}.git"
           brew trust "${TAP_NAME}" 2>/dev/null || true
 
