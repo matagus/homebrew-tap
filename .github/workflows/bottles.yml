@@ -55,7 +55,19 @@ jobs:
     outputs:
       formula: ${{ steps.pick.outputs.formula }}
       upstream: ${{ steps.pick.outputs.upstream }}
+      has_token: ${{ steps.token.outputs.has_token }}
     steps:
+      - name: Check token availability
+        id: token
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "${TOKEN:-}" ]; then
+            echo "has_token=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_token=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::HOMEBREW_TAP_TOKEN not set; skipping bottle build"
+          fi
       - name: Pick formula from payload
         id: pick
         env:
@@ -78,7 +90,7 @@ jobs:
   bottle:
     name: Bottle (${{ matrix.label }})
     needs: resolve
-    if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+    if: ${{ needs.resolve.outputs.has_token == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -158,7 +170,7 @@ jobs:
   publish:
     name: Publish bottles
     needs: [resolve, bottle]
-    if: ${{ always() && needs.bottle.result == 'success' && secrets.HOMEBREW_TAP_TOKEN != '' }}
+    if: ${{ always() && needs.bottle.result == 'success' && needs.resolve.outputs.has_token == 'true' }}
     runs-on: ubuntu-latest
     env:
       FORMULA: ${{ needs.resolve.outputs.formula }}
