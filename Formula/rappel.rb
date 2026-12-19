@@ -1,8 +1,8 @@
 class Rappel < Formula
   desc "GTK app to search coding agent sessions and read the model's replies"
   homepage "https://github.com/matagus/rappel"
-  url "https://github.com/matagus/rappel/archive/refs/tags/v0.1.1.tar.gz"
-  sha256 "99b456007fff15ff8d86eb0c0c2a9a9af2c67a513410e0be181247637b9e6a9d"
+  url "https://github.com/matagus/rappel/archive/refs/tags/v0.3.0.tar.gz"
+  sha256 "ff69bf446fcc036e524930f749e48c72574a820cd2c2483ac889b6e64bafa32e"
   license "MIT"
   head "https://github.com/matagus/rappel.git", branch: "main"
 
