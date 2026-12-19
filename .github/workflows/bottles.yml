@@ -156,10 +156,27 @@ jobs:
           set -euo pipefail
           file="$(ls out/*.tar.gz | head -1)"
           json="$(ls out/*.json | head -1)"
-          tag="$(python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(list(d['formula']['bottle_specification']['files'].values())[0]['tag'])" "$json")"
+          parsed="$(python3 - "$json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          for k, v in d.items():
+              if 'bottle' in v and 'tags' in v['bottle']:
+                  b = v['bottle']
+                  tag = list(b['tags'].keys())[0]
+                  cellar = b.get('cellar', 'any_skip_relocation')
+                  print(tag, cellar)
+                  sys.exit(0)
+          bs = d['formula']['bottle_specification']
+          tag = list(bs['files'].values())[0]['tag']
+          cellar = bs.get('cellar', 'any_skip_relocation')
+          print(tag, cellar)
+          PY
+          )"
+          tag="${parsed%% *}"
+          cellar="${parsed##* }"
           sha="$(shasum -a 256 "$file" | awk '{print $1}')"
-          printf '%s %s\n' "$tag" "$sha" > "out/platform-${{ matrix.label }}.txt"
-          echo "bottle $(basename "$file") -> tag=$tag sha256=$sha"
+          printf '%s %s %s\n' "$tag" "$sha" "$cellar" > "out/platform-${{ matrix.label }}.txt"
+          echo "bottle $(basename "$file") -> tag=$tag cellar=$cellar sha256=$sha"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -226,14 +243,16 @@ jobs:
           pairs = {}
           for f in sorted(glob.glob("dist/platform-*.txt")):
               for line in open(f):
-                  line = line.split()
-                  if len(line) == 2:
-                      pairs[line[0]] = line[1]
+                  parts = line.split()
+                  if len(parts) == 3:
+                      pairs[parts[0]] = (parts[1], parts[2])
+                  elif len(parts) == 2:
+                      pairs[parts[0]] = (parts[1], "any_skip_relocation")
           if not pairs:
               sys.exit("no platform lines found; refusing to write an empty bottle block")
           lines = "".join(
-              f'    sha256 cellar: :any_skip_relocation, {t}: "{s}"\n'
-              for t, s in sorted(pairs.items())
+              f'    sha256 cellar: :{c}, {t}: "{s}"\n'
+              for t, (s, c) in sorted(pairs.items())
           )
           stanza = f"  bottle do\n    root_url \"{root}\"\n{lines}  end\n\n"
           src = open(path).read()
