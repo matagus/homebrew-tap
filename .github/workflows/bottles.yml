@@ -108,7 +108,12 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Install Homebrew
-        uses: Homebrew/actions/setup-homebrew@2026.12.16.1
+        run: |
+          # macOS runners have Homebrew pre-installed. Update and configure.
+          brew update-reset 2>/dev/null || brew update
+          echo "HOMEBREW_GITHUB_API_TOKEN=${{ github.token }}" >> "$GITHUB_ENV"
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
 
       - name: Resolve version
         id: ver
