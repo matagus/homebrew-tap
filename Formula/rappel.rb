@@ -32,12 +32,13 @@ class Rappel < Formula
       export XDG_DATA_DIRS="${BREW_PREFIX}/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
       export GSETTINGS_SCHEMA_DIR="${BREW_PREFIX}/share/glib-2.0/schemas"
       export GTK_PATH="${BREW_PREFIX}/lib/gtk-4.0"
-      exec "#{bin}/rappel" "$@"
+      exec -a Rappel "#{bin}/rappel" "$@"
     SH
     chmod 0755, launcher
 
     # Symlink the .app into share so Finder/Spotlight can find it,
     # and provide a bin wrapper that launches via the bundle env.
+    share.mkpath
     (share/"Rappel.app").make_symlink libexec/"Rappel.app"
   end
 
