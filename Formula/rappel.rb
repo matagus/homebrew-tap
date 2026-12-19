@@ -13,6 +13,43 @@ class Rappel < Formula
 
   def install
     system "cargo", "install", *std_cargo_args
+
+    # Assemble a minimal macOS .app bundle so the app appears in Dock/Finder
+    # with the right name and icon, and sets up the GTK runtime environment.
+    app_dir = libexec/"Rappel.app/Contents"
+    (app_dir/"MacOS").mkpath
+    (app_dir/"Resources").mkpath
+
+    cp "macos/Info.plist", app_dir/"Info.plist"
+    cp "assets/Rappel.icns", app_dir/"Resources/Rappel.icns"
+
+    launcher = app_dir/"MacOS/rappel-launcher"
+    launcher.write <<~SH
+      #!/bin/bash
+      set -euo pipefail
+      BREW_PREFIX="#{HOMEBREW_PREFIX}"
+      export GDK_PIXBUF_MODULE_FILE="${BREW_PREFIX}/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+      export XDG_DATA_DIRS="${BREW_PREFIX}/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+      export GSETTINGS_SCHEMA_DIR="${BREW_PREFIX}/share/glib-2.0/schemas"
+      export GTK_PATH="${BREW_PREFIX}/lib/gtk-4.0"
+      exec "#{bin}/rappel" "$@"
+    SH
+    chmod 0755, launcher
+
+    # Symlink the .app into share so Finder/Spotlight can find it,
+    # and provide a bin wrapper that launches via the bundle env.
+    (share/"Rappel.app").make_symlink libexec/"Rappel.app"
+  end
+
+  def caveats
+    <<~EOS
+      Rappel.app is installed at:
+        #{libexec}/Rappel.app
+      A symlink is available at:
+        #{share}/Rappel.app
+      You can open it from Finder or with:
+        open #{share}/Rappel.app
+    EOS
   end
 
   test do
@@ -24,5 +61,7 @@ class Rappel < Formula
     libs = shell_output("otool -L #{bin}/rappel")
     assert_match "libgtk-4", libs
     assert_match "libadwaita-1", libs
+    assert_path_exists libexec/"Rappel.app/Contents/Info.plist"
+    assert_path_exists libexec/"Rappel.app/Contents/MacOS/rappel-launcher"
   end
 end
