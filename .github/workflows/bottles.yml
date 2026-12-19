@@ -187,7 +187,7 @@ jobs:
   publish:
     name: Publish bottles
     needs: [resolve, bottle]
-    if: ${{ always() && needs.bottle.result == 'success' && needs.resolve.outputs.has_token == 'true' }}
+    if: ${{ always() && needs.bottle.result != 'cancelled' && needs.bottle.result != 'skipped' && needs.resolve.outputs.has_token == 'true' }}
     runs-on: ubuntu-latest
     env:
       FORMULA: ${{ needs.resolve.outputs.formula }}
