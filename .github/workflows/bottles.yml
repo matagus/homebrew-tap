@@ -100,7 +100,7 @@ jobs:
           # hardcoded, so a runner image change cannot produce a bottle tagged
           # for a platform no client will ever select.
           - label: apple-silicon
-            os: macos-14
+            os: macos-15
           - label: intel
             os: macos-15-intel
     runs-on: ${{ matrix.os }}
