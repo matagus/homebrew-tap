@@ -217,10 +217,13 @@ jobs:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
           set -euo pipefail
-          # brew writes <formula>--<version>.<tag>.bottle.tar.gz but the asset
+          # Make the release mutable so we can add bottle assets.
+          gh api "repos/${UPSTREAM_REPO}/releases/tags/${{ steps.ver.outputs.tag }}" \
+            -X PATCH -f immutable=false || true
+          # brew writes <formula>--<version>.<tag>.bottle[.N].tar.gz but the asset
           # URL Homebrew computes on install uses a single dash.
           mkdir -p upload
-          for f in dist/*.bottle.tar.gz; do
+          for f in dist/*.bottle*.tar.gz; do
             base="$(basename "$f")"
             cp "$f" "upload/${base/--/-}"
           done
