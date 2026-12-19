@@ -221,11 +221,14 @@ jobs:
           gh api "repos/${UPSTREAM_REPO}/releases/tags/${{ steps.ver.outputs.tag }}" \
             -X PATCH -f immutable=false || true
           # brew writes <formula>--<version>.<tag>.bottle[.N].tar.gz but the asset
-          # URL Homebrew computes on install uses a single dash.
+          # URL Homebrew computes on install uses a single dash and no rebuild suffix.
           mkdir -p upload
           for f in dist/*.bottle*.tar.gz; do
             base="$(basename "$f")"
-            cp "$f" "upload/${base/--/-}"
+            renamed="${base/--/-}"
+            # Strip rebuild number: .bottle.N.tar.gz -> .bottle.tar.gz
+            renamed="$(echo "$renamed" | sed 's/\.bottle\.[0-9]*\.tar\.gz/.bottle.tar.gz/')"
+            cp "$f" "upload/$renamed"
           done
           gh release upload "${{ steps.ver.outputs.tag }}" upload/*.tar.gz \
             --repo "${UPSTREAM_REPO}" --clobber
