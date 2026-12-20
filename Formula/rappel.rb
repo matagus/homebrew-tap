@@ -7,8 +7,8 @@ class Rappel < Formula
   head "https://github.com/matagus/rappel.git", branch: "main"
 
   bottle do
-    root_url "https://github.com/matagus/rappel/releases/download/v0.3.0"
-    sha256 cellar: :any, arm64_sequoia: "e70365e58d350a59e543774f2c3036a37195fe0cfd91413fa13a3a8ff4511e5f"
+    root_url "https://github.com/matagus/rappel/releases/download/v0.3.1"
+    sha256 cellar: :any, arm64_sequoia: "77d0ef54d80a7b42ac12e48fd0612550a3bf85b7631b6031561e708233e0c854"
   end
 
   depends_on "pkgconf" => :build
