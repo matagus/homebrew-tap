@@ -128,6 +128,29 @@ jobs:
           echo "version=$raw" >> "$GITHUB_OUTPUT"
           echo "tag=v$raw" >> "$GITHUB_OUTPUT"
 
+      - name: Wait for formula bump on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The release dispatch fires Update Formula and Bottles in parallel.
+          # Without this gate the bottle job can tap the repo before the bump
+          # PR merges and build the PREVIOUS version while labeling it with the
+          # new tag (happened for rappel v0.3.1, tap PR #24). Poll until main's
+          # formula url points at the requested version, up to ~10 minutes.
+          for i in $(seq 1 60); do
+            url="$(gh api "repos/${TAP_FULL}/contents/Formula/${FORMULA}.rb?ref=main" \
+              --jq '.content' | base64 -d | grep -m1 '^  url ' || true)"
+            if echo "$url" | grep -q "/v${VERSION}\.tar\.gz"; then
+              echo "Formula on main is at v${VERSION}; proceeding."
+              exit 0
+            fi
+            echo "[$i/60] main still at: ${url:-<unknown>}; waiting 10s..."
+            sleep 10
+          done
+          echo "::error::Formula/${FORMULA}.rb on main did not reach v${VERSION} within 10 minutes"
+          exit 1
       - name: Tap formula source
         env:
           HOMEBREW_NO_INSTALL_FROM_API: "1"
@@ -177,6 +200,13 @@ jobs:
           tag="${parsed%% *}"
           cellar="${parsed##* }"
           sha="$(shasum -a 256 "$file" | awk '{print $1}')"
+          # Belt-and-braces: the built bottle must carry the requested version.
+          # If the tap was stale despite the wait gate, fail here instead of
+          # publishing a mislabeled bottle.
+          if [[ "$(basename "$file")" != *"--${{ steps.ver.outputs.version }}."* ]]; then
+            echo "::error::built bottle $(basename "$file") does not match requested version ${{ steps.ver.outputs.version }}"
+            exit 1
+          fi
           printf '%s %s %s\n' "$tag" "$sha" "$cellar" > "out/platform-${{ matrix.label }}.txt"
           echo "bottle $(basename "$file") -> tag=$tag cellar=$cellar sha256=$sha"
 
